@@ -1320,6 +1320,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn additional_tools_custom_tool_restores_stream_and_completed_item() {
+        let request = json!({
+            "model": "gpt-6.3-astra",
+            "input": [{
+                "type": "additional_tools",
+                "role": "developer",
+                "tools": [{"type": "custom", "name": "apply_patch"}]
+            }]
+        });
+        let context =
+            super::super::transform_codex_chat::build_codex_tool_context_from_request(&request);
+        let output = collect_with_context(
+            vec![
+                "data: {\"id\":\"chatcmpl_custom_carrier\",\"model\":\"gpt-6.3-astra\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_patch\",\"type\":\"function\",\"function\":{\"name\":\"apply_patch\"}}]}}]}\n\n",
+                "data: {\"id\":\"chatcmpl_custom_carrier\",\"model\":\"gpt-6.3-astra\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"input\\\":\\\"*** Begin Patch\\\\n*** End Patch\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n",
+            ],
+            context,
+        )
+        .await;
+
+        assert!(output.contains("event: response.custom_tool_call_input.done"));
+        assert!(!output.contains("event: response.function_call_arguments.done"));
+        let events = parse_sse_events(&output);
+        let completed = events
+            .iter()
+            .find(|event| event["type"] == "response.completed")
+            .unwrap();
+        assert_eq!(
+            completed["response"]["output"][0]["type"],
+            "custom_tool_call"
+        );
+        assert_eq!(completed["response"]["output"][0]["id"], "ctc_call_patch");
+        assert_eq!(
+            completed["response"]["output"][0]["input"],
+            "*** Begin Patch\n*** End Patch"
+        );
+    }
+
+    #[tokio::test]
     async fn canonicalizes_streamed_tool_call_arguments_on_done_events() {
         let output = collect(vec![
             "data: {\"id\":\"chatcmpl_args\",\"model\":\"gpt-5.4\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}]}}]}\n\n",
